@@ -6,6 +6,9 @@ autoregressivo com *classifier-free guidance* (CFG) por estilo; o baseline é um
 
 Estilos avaliados: `rock`, `funk`, `latin`, `jazz`, `hiphop` e `soul` (o resto do GMD vira `other`).
 
+O artigo está em [`docs/report/artigo.pdf`](docs/report/artigo.pdf), com o fonte LaTeX na mesma pasta. As amostras
+MIDI e os áudios de cada sistema estão em [`samples/`](samples/), e a página de demonstração em [`demo/`](demo/).
+
 O pipeline tem cinco etapas, todas rodando como módulo Python com uma config YAML:
 
 ```
@@ -255,3 +258,21 @@ notebooks/            análise exploratória do dataset (figuras em results/data
 research/             notas de pesquisa
 tests/                testes (pytest)
 ```
+
+## Contribuição de cada integrante
+
+| Integrante | Contribuição |
+| --- | --- |
+| Renato Gabino Diniz | Análise das métricas e dos resultados para orientar melhorias e interpretação dos resultados com base em análise musical. |
+| Isadora Cunha Pimentel | Cadeia de Markov usada como baseline, limpeza e análise do dataset e separação das partições de treino, validação e teste. |
+| Vinicius Pinho Galvão | Implementação do laço inicial do modelo e do treinamento, e avaliação dos resultados. |
+
+Os três iteraram juntos sobre a construção do modelo: a ideação, a forma dos embeddings e a formulação do problema.
+
+## Uso de IA
+
+Usamos agentes Claude, pelo Claude Code, para produzir o código de suporte do projeto, ou seja, tudo exceto o laço do modelo e o de avaliação. Os integrantes do grupo definiram as tarefas, direcionaram os agentes e avaliaram o que eles produziram.
+
+O laço do modelo e o de avaliação foram escritos pelo grupo, com direcionamento e ajuda da IA, para que os integrantes pudessem reproduzi-los e entendê-los.
+
+A análise subjetiva dos resultados e as decisões de iteração tomadas a partir dela foram conduzidas inteiramente pelos integrantes do grupo.

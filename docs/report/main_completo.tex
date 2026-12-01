@@ -1,0 +1,450 @@
+% =====================================================================
+% drumgen — versão de referência com texto corrido (para comparação)
+% Formato ISMIR. Use com o ismir.sty do template oficial (Overleaf:
+% "ISMIR 2026 Paper Template").
+% =====================================================================
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazilian]{babel}
+\usepackage{ismir,amsmath,amssymb,cite,url}
+\usepackage{graphicx}
+\usepackage{color}
+\usepackage{booktabs}
+\usepackage{etoolbox}
+
+% Trabalho de disciplina: sem o cabeçalho dos anais e sem a nota CC-BY
+\pagestyle{plain}
+\makeatletter
+\renewcommand{\permission}{}
+% Rótulos fixos do ismir.sty em português
+\def\fnum@figure{\textbf{Figura \thefigure}}
+\def\fnum@table{\textbf{Tabela \thetable}}
+\def\abstract{\begin{center}\bf RESUMO\end{center}}
+\patchcmd{\thebibliography}{\section{References}}{\section{Referências}}{}{}
+\makeatother
+
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+
+\title{Geração de bateria expressiva condicionada por estilo\\com um Transformer autoregressivo}
+
+\threeauthors
+  {Renato Gabino Diniz} {UFMG \\ {\tt renatogd2003@ufmg.br}}
+  {Vinicius Pinho Galvão} {UFMG \\ {\tt viniciuspgalvao@ufmg.br}}
+  {Isadora Cunha Pimentel} {UFMG \\ {\tt isadorac@ufmg.br}}
+\def\authorname{Renato Gabino Diniz, Vinicius Pinho Galvão e Isadora Cunha Pimentel}
+
+\sloppy
+\begin{document}
+\maketitle
+
+% ---------------------------------------------------------------------
+\begin{abstract}
+Apresentamos um gerador de bateria simbólica que produz oito compassos com
+microtiming e dinâmica, condicionados por estilo musical (rock, funk, latin,
+jazz, hiphop e soul). Representamos as performances do Groove MIDI Dataset
+com o PerTok, que separa a posição na grade de semicolcheia do desvio
+temporal de cada nota, e treinamos um Transformer decoder-only de 3,4\,M de
+parâmetros com classifier-free guidance por estilo. Comparamos o modelo com
+uma cadeia de Markov com suavização Kneser-Ney, treinada por estilo sobre os
+mesmos tokens. Em 100 amostras por estilo, avaliadas contra trechos humanos
+do conjunto de teste, o Transformer aproxima-se mais da distribuição humana
+em sete de nove métricas, com os maiores ganhos em compassos sem notas,
+repetição entre compassos e condução. Uma ablação sem microtiming mostra que
+a representação é responsável pela expressividade temporal. O modelo,
+porém, quase não usa o prato de condução no jazz e produz estilos pouco
+distinguíveis entre si, limitações que discutimos junto com caminhos para
+superá-las.
+\end{abstract}
+
+% ---------------------------------------------------------------------
+\section{Introdução}\label{sec:intro}
+
+Bateristas não tocam sobre uma grade rígida. No Groove MIDI Dataset (GMD)
+\cite{gillick2019groovae}, metade das notas de groove do conjunto de treino
+fica a mais de 15\% de uma semicolcheia da posição quantizada mais próxima,
+e o contratempo do jazz cai, em mediana, a 0,583 do tempo, entre a colcheia
+reta (0,5) e a tercina (0,667). Essas pequenas variações, junto com a
+dinâmica das notas, são o que se costuma chamar de \emph{groove}. Um gerador
+de bateria útil precisa, além disso, sustentar um padrão: manter a condução
+no chimbal ou no prato, marcar o pulso e repetir o padrão com pequenas
+variações, em vez de mudar a cada compasso.
+
+Neste trabalho, abordamos a geração de bateria condicionada por atributo:
+dado um estilo, o sistema gera oito compassos de bateria do zero. Nossas
+contribuições são: (i) uma representação baseada no PerTok
+\cite{lenz2024pertok} que preserva o microtiming com erro mediano de
+2,3\,ms; (ii) um Transformer autoregressivo com classifier-free guidance
+(CFG) e embedding de estilo em cada posição, o que permite trocar de estilo
+no meio da sequência; (iii) uma avaliação que compara distribuições de
+métricas de groove, repetição e condução com trechos humanos do teste; e
+(iv) uma análise das falhas do modelo, em especial no jazz e na separação
+entre estilos. O código, as amostras e uma página de demonstração estão em
+\url{https://github.com/Vipigal/music-composition-neural-network}.
+
+% ---------------------------------------------------------------------
+\section{Trabalhos relacionados}\label{sec:related}
+
+\textbf{Bateria e microtiming.} O GrooVAE \cite{gillick2019groovae}
+introduziu o GMD e representa cada compasso como matrizes de acertos,
+velocidades e desvios em relação à semicolcheia, para nove classes de peça.
+Seus experimentos usam trechos de dois compassos. Nuttall et
+al.~\cite{nuttall2021rhythm} aplicaram um Transformer-XL ao GMD para gerar
+ritmos longos. Makris et al.~\cite{makris2022conditional} geram bateria
+condicionada com representação Compound Word, sem velocidade, e Dahale et
+al.~\cite{dahale2022coherent} tratam a coerência do acompanhamento junto com
+viradas e improvisação.
+
+\textbf{Representações.} O REMI \cite{huang2020pop} introduziu tokens de
+compasso e posição, que dão ao modelo um contexto métrico explícito. O
+PerTok \cite{lenz2024pertok}, disponível no MidiTok
+\cite{fradet2021miditok}, mantém a grade grossa e codifica o desvio de cada
+nota num token próprio, o que reduz o vocabulário sem perder precisão
+temporal.
+
+\textbf{Modelos, amostragem e condicionamento.} O Music Transformer
+\cite{huang2019music} usa atenção relativa para capturar estrutura de longo
+prazo. Holtzman et al.~\cite{holtzman2020curious} mostram que a amostragem
+pura degenera pela cauda da distribuição e propõem o nucleus (top-$p$)
+sampling. O MusicGen \cite{copet2023musicgen} descarta a condição em 20\%
+dos exemplos de treino para usar CFG na inferência, técnica que Sanchez et
+al.~\cite{sanchez2023cfg} estenderam a modelos de linguagem
+autoregressivos.
+
+\textbf{Avaliação.} Yang e Lerch \cite{yang2020evaluation} propõem comparar
+distribuições de métricas entre música gerada e humana por área de
+sobreposição e divergência KL. O MusPy \cite{dong2020muspy} implementa
+métricas de ritmo como \emph{empty beat rate} e \emph{groove consistency},
+e o Jazz Transformer \cite{wu2020jazz} mede a repetição entre compassos por
+\emph{groove similarity}.
+
+% ---------------------------------------------------------------------
+\section{Método}\label{sec:method}
+
+\subsection{Dados e pré-processamento}
+
+Usamos o GMD com sua partição oficial, que separa treino, validação e teste
+por performance. Mantemos apenas as performances em 4/4: 491 grooves e 647
+viradas. O gênero anotado pelo baterista é mapeado para seis estilos
+avaliados; os demais formam a classe \emph{other}, usada só no treino. As
+notas MIDI são reduzidas a nove classes de peça, como no GrooVAE
+\cite{gillick2019groovae}. As viradas entram no treino, marcadas por um
+embedding de tipo, mas a avaliação usa apenas grooves.
+
+O corpus é desbalanceado (Tabela~\ref{tab:dataset}): o rock tem 5.495
+compassos de groove no treino, e o soul, 291; o soul não tem groove na
+validação e o hiphop tem um só. Como referência humana para a avaliação,
+cortamos os grooves do teste em janelas de oito compassos, o mesmo tamanho
+das amostras geradas.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Estilo & \multicolumn{2}{c}{Treino} & Val. & Teste \\
+ & grooves & compassos & grooves & janelas \\
+\midrule
+rock   & 167 & 5.495 & 16 & 43 \\
+funk   &  31 & 1.618 &  6 & 62 \\
+latin  &  36 & 2.813 &  9 & 36 \\
+jazz   &  39 & 2.122 &  5 &  7 \\
+hiphop &  26 &   744 &  1 & 14 \\
+soul   &  10 &   291 &  0 & 41 \\
+other  &  59 & 3.625 &  9 & -- \\
+\midrule
+total  & 368 & 16.708 & 46 & 203 \\
+\bottomrule
+\end{tabular}
+\caption{Grooves em 4/4 do GMD por estilo. ``Janelas'' são os trechos
+humanos de oito compassos do teste usados como referência. O treino tem
+ainda 519 viradas.}
+\label{tab:dataset}
+\end{table}
+
+\subsection{Representação}
+
+Cada performance vira uma sequência PerTok: um token \texttt{Bar} por
+compasso, um token \texttt{Position} na grade de semicolcheia e, para cada
+nota, um token de peça, um de velocidade (16 níveis) e um de
+\texttt{MicroTiming} (16 faixas em $\pm$1/8 de tempo). Numa amostra de 120
+arquivos, essa representação errou o início das notas em 2,3\,ms
+(mediana), contra 21,8\,ms do REMI na grade de semicolcheia e 11,8\,ms numa
+grade de 1/12 de tempo, que além disso apaga o swing do jazz. O vocabulário
+tem 158 tokens, dos quais 61 aparecem no treino; um compasso usa em média
+71,5 tokens, e uma sequência, 1.371. O custo da expressividade é que 27,8\%
+dos tokens são de microtiming. O estilo e o tipo (groove ou virada) não são
+tokens: entram como embeddings, descritos a seguir.
+
+\subsection{Modelo e condicionamento}
+
+O modelo é um Transformer decoder-only, implementado em PyTorch com camadas
+\texttt{TransformerEncoderLayer} e máscara causal: quatro camadas, dimensão
+256, quatro cabeças, feed-forward de 1024, ativação GELU, dropout de 0,1 e
+normalização antes de cada subcamada (pre-LN). São 3,4\,M de parâmetros e
+um contexto de 768 tokens, cerca de dez compassos. A entrada de cada
+posição é a soma dos embeddings de token, posição absoluta, estilo e tipo.
+Como o estilo é dado em cada posição, um plano por compasso permite gerar,
+por exemplo, quatro compassos de rock seguidos de quatro de funk.
+
+Para o CFG \cite{copet2023musicgen,sanchez2023cfg}, o embedding de estilo
+tem um valor nulo $\varnothing$, usado em 20\% das janelas de treino. Na
+geração, os logits condicionais $\ell_c$ e incondicionais
+$\ell_\varnothing$ são combinados com escala $s$:
+\begin{equation}
+\ell = \ell_{\varnothing} + s\,(\ell_{c} - \ell_{\varnothing}),
+\label{eq:cfg}
+\end{equation}
+em que $s=1$ é a geração condicionada sem reforço. A amostragem, também
+nossa, aplica temperatura, top-$k$ e top-$p$, e usa um cache de chaves e
+valores da atenção para não recalcular o prefixo a cada token. Uma amostra
+termina ao completar oito compassos; se o modelo emitir o fim de sequência
+antes, a amostra é descartada e refeita com a semente seguinte.
+
+\subsection{Baseline}
+
+O baseline é uma cadeia de Markov de $n$-gramas sobre os mesmos tokens,
+com uma cadeia por estilo treinada só com grooves e suavização Kneser-Ney
+interpolada \cite{kneser1995improved}. A ordem é escolhida pela
+log-verossimilhança negativa na validação entre
+$\{1,2,3,4,6,8,12,16\}$; a ordem escolhida foi 12. O
+baseline segue o mesmo protocolo de geração e de avaliação do Transformer.
+
+% ---------------------------------------------------------------------
+\section{Experimentos}\label{sec:exp}
+
+\subsection{Configuração}
+
+As janelas de treino têm 768 tokens e começam sempre num início de
+compasso. Para compensar o desbalanceamento, cada sequência é sorteada com
+peso proporcional a $1/\sqrt{n}$, em que $n$ é o número de compassos do seu
+estilo: o soul passa de 1,9\% para 5,6\% das janelas com estilo, e o rock
+cai de 32,5\% para 23,5\%. As velocidades de cada janela são multiplicadas
+por um fator sorteado entre 0,85 e 1,15. Treinamos com AdamW (taxa 3e-4,
+weight decay 0,01), aquecimento de 300 passos seguido de decaimento em
+cosseno, gradiente limitado a 1,0 e lotes de 32 janelas, por até 200
+épocas, com parada antecipada após 15 épocas sem melhora na validação. A
+parada não chegou a ser acionada: o treino foi até a 200ª época, e
+guardamos o checkpoint de menor perda de validação, o da época 191, com
+1,360 nat por token (Figura~\ref{fig:curva}). Treino e validação caem
+juntos, sem sinal de overfitting. O treino levou cerca de 60 minutos, em
+fp32, numa GPU NVIDIA GeForce GTX 1070 Ti de 8\,GB.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/curva_treino.png}
+\caption{Entropia cruzada por token no treino e na validação. A linha
+tracejada marca a época 191, a de menor perda de validação.}
+\label{fig:curva}
+\end{figure}
+
+Os parâmetros de amostragem foram escolhidos na validação, numa grade de
+CFG $s \in \{1; 1{,}5; 3\}$, temperatura $T \in \{0{,}9; 1{,}0\}$ e top-$p$
+$\in \{0{,}9;\text{ sem corte}\}$, pela área de sobreposição média nos
+quatro estilos com dados de validação suficientes (rock, funk, latin e
+jazz). A configuração escolhida foi $s=1$, $T=0{,}9$ e sem top-$p$. O
+conjunto de teste só foi usado na avaliação final.
+
+\subsection{Métricas e protocolo}
+
+Geramos 100 amostras de oito compassos por estilo e sistema e comparamos
+cada distribuição com a das janelas humanas do teste
+(Tabela~\ref{tab:dataset}), pela área de sobreposição (OA) e pela
+divergência KL, como em \cite{yang2020evaluation}. Do MusPy
+\cite{dong2020muspy} usamos \emph{empty beat rate} (fração de tempos sem
+notas), \emph{groove consistency} e \emph{drum pattern consistency}. Como
+as métricas do MusPy pouco dizem sobre expressividade e condução,
+acrescentamos: densidade (notas por compasso); swing (posição mediana do
+contratempo dentro do tempo); desvio médio de microtiming em relação à
+semicolcheia; \emph{groove similarity} \cite{wu2020jazz} entre compassos
+vizinhos e em relação ao primeiro compasso, que mede deriva; e
+\emph{timekeeping}, a fração dos tempos com chimbal ou prato de condução.
+Seguindo o GrooVAE \cite{gillick2019groovae}, medimos também a KL das
+distribuições de microtiming e de velocidade agrupadas pela posição da
+nota dentro do tempo.
+
+Duas análises complementam as métricas. Na ablação ``quantizada'', a mesma
+amostra do Transformer é avaliada com todo o microtiming zerado. Na matriz
+de estilo, padronizamos as médias das métricas e medimos a distância
+euclidiana entre cada estilo gerado e cada estilo humano: se o
+condicionamento separa os estilos, cada estilo gerado deve ficar mais perto
+do mesmo estilo humano.
+
+% ---------------------------------------------------------------------
+\section{Resultados e discussão}\label{sec:results}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+Métrica & Markov & Transf. & Transf. quant. \\
+\midrule
+empty beat rate          & 0,09 & \textbf{0,75} & 0,75 \\
+drum pattern consist.    & 0,40 & \textbf{0,75} & 0,13 \\
+groove sim.\ 1º compasso & 0,15 & \textbf{0,73} & 0,73 \\
+swing                    & 0,45 & \textbf{0,71} & 0,64 \\
+desvio de microtiming    & 0,35 & \textbf{0,70} & 0,05 \\
+densidade                & \textbf{0,68} & 0,67 & 0,67 \\
+groove consistency       & \textbf{0,71} & 0,68 & 0,00 \\
+timekeeping              & 0,21 & \textbf{0,66} & 0,66 \\
+groove sim.\ vizinhos    & 0,10 & \textbf{0,64} & 0,64 \\
+\bottomrule
+\end{tabular}
+\caption{Área de sobreposição entre as distribuições geradas e as humanas
+do teste, média nos seis estilos (maior é melhor).}
+\label{tab:oa}
+\end{table}
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{KL timing} & \multicolumn{2}{c}{KL velocidade} \\
+Estilo & Markov & Transf. & Markov & Transf. \\
+\midrule
+rock   & \textbf{0,032} & 0,050 & \textbf{0,011} & 0,032 \\
+funk   & \textbf{0,066} & 0,195 & 0,046 & \textbf{0,014} \\
+latin  & \textbf{0,020} & 0,048 & 0,061 & \textbf{0,047} \\
+jazz   & 0,288 & \textbf{0,275} & 0,090 & \textbf{0,076} \\
+hiphop & 0,049 & \textbf{0,030} & 0,106 & \textbf{0,023} \\
+soul   & 0,047 & \textbf{0,039} & 0,100 & \textbf{0,025} \\
+\bottomrule
+\end{tabular}
+\caption{KL do microtiming e da velocidade por posição da semicolcheia
+(menor é melhor). Com o microtiming zerado, a KL de timing vai a 42--90.}
+\label{tab:kl}
+\end{table}
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+Estilo & Humano & Markov & Transf. \\
+\midrule
+funk   & 0,96 & 0,73 & 0,97 \\
+soul   & 0,99 & 0,68 & 0,94 \\
+hiphop & 0,91 & 0,72 & 0,94 \\
+latin  & 0,95 & 0,68 & 0,88 \\
+rock   & 0,90 & 0,68 & 0,79 \\
+jazz   & 0,96 & 0,61 & 0,58 \\
+\bottomrule
+\end{tabular}
+\caption{Timekeeping médio: fração dos tempos com chimbal ou prato de
+condução.}
+\label{tab:timekeeping}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/gs_vizinhos_markov_transformer.png}
+\caption{Distribuição da \emph{groove similarity} entre compassos
+vizinhos: gerado (laranja) e humano do teste (azul), por estilo, para o
+Markov (acima) e o Transformer (abaixo).
+OA é a área de sobreposição.}
+\label{fig:gs}
+\end{figure*}
+
+\subsection{Comparação com o baseline}
+
+O Transformer aproxima-se mais da distribuição humana em sete das nove
+métricas (Tabela~\ref{tab:oa}) e fica 0,01 a 0,02 abaixo do Markov nas
+outras duas, densidade e \emph{groove consistency}. A maior diferença está
+nos tempos sem notas: o Markov deixa de 17\% a 22\% dos tempos vazios,
+enquanto o Transformer deixa menos de 1,2\%, como os bateristas (até
+1,8\%). A repetição também separa os sistemas (Figura~\ref{fig:gs}): a
+\emph{groove similarity} média entre compassos vizinhos fica entre 0,79 e
+0,91 no Transformer, entre 0,78 e 0,94 no humano e entre 0,54 e 0,59 no
+Markov, que muda de padrão a cada compasso. Na condução
+(Tabela~\ref{tab:timekeeping}), o Transformer acompanha o humano em funk,
+soul e hiphop, enquanto o Markov fica entre 0,61 e 0,73 em todos os
+estilos.
+
+Na expressividade, a KL de velocidade é menor no Transformer em cinco dos
+seis estilos (Tabela~\ref{tab:kl}). A KL de timing, por outro lado,
+favorece o Markov em rock, funk e latin. Interpretamos isso como efeito
+dos $n$-gramas: a cadeia copia sequências curtas do treino, com seu
+microtiming, mas não as encadeia num padrão estável.
+
+\subsection{Ablação do microtiming}
+
+Zerar o microtiming mantém as mesmas notas e velocidades, mas afasta as
+amostras do humano exatamente nas métricas temporais
+(Tabela~\ref{tab:oa}). A OA do desvio cai de 0,70 para 0,05, a do swing
+cai de 0,71 para 0,64 e a \emph{groove consistency} sobe para cerca de
+0,999 em todos os estilos, acima dos 0,98--0,99 humanos: o padrão fica
+regular demais. A KL de
+timing passa de 0,03--0,28 para 42--90. Isso indica que a expressividade
+temporal vem da representação e que o modelo aprendeu a usá-la.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/jazz_humano_transformer.png}
+\caption{Quatro primeiros compassos do jazz humano (acima) e do gerado
+pelo Transformer com a semente 0 (abaixo). O humano conduz no prato de
+condução; o gerado só toca caixa e bumbo.}
+\label{fig:jazz}
+\end{figure}
+
+\subsection{Falhas e limitações}
+
+O jazz é o ponto mais fraco. O \emph{timekeeping} do jazz gerado é 0,58,
+contra 0,96 do humano, e a OA dessa métrica é 0,36, a pior do sistema. Na
+Figura~\ref{fig:jazz}, a amostra gerada não toca o prato de condução e
+alterna caixa e bumbo, enquanto o baterista mantém a condução com swing e
+quase nada além disso. Um baterista que ouviu as amostras descreveu o jazz
+gerado como uma seção de solo, e não como acompanhamento. Em testes na
+validação, baixar a temperatura aumentou a repetição sem recuperar a
+condução. Suspeitamos de três causas: há só 39 grooves de jazz no treino,
+o jazz do GMD é muito improvisado e a ponderação por estilo mistura janelas
+de estilos diferentes.
+
+A segunda limitação é a separação entre estilos. Na matriz de estilo do
+Transformer, só o rock gerado fica mais perto do rock humano do que dos
+outros estilos; funk e hiphop gerados ficam mais perto do soul humano. O
+Markov também acerta só uma das seis linhas, mas com distâncias de 6 a 10,
+contra 1 a 3,5 do Transformer fora o jazz. O modelo aprendeu
+características gerais de groove, mas pouco do que distingue os estilos;
+ao mesmo tempo, nossas métricas descrevem groove de forma genérica e são
+um instrumento fraco para medir estilo. A escolha de $s=1$ na varredura
+indica que o reforço do CFG não melhorou as métricas.
+
+Na análise qualitativa, a troca de estilo no meio da sequência (rock para
+funk) não produziu nenhum dos dois grooves. Numa versão anterior, com
+$T=1{,}0$ e $s=3$, o funk começava estável e se desfazia ao longo dos
+compassos; a temperatura de 0,9 corrigiu essa deriva nas medições de
+validação. Por fim, os dois sistemas geram menos notas que os bateristas
+em latin (22,8 contra 29,2 notas por compasso) e jazz (14,5 contra 22,7).
+As referências de jazz (7 janelas) e hiphop (14) são pequenas, o que torna
+essas distribuições humanas pouco estáveis, e não fizemos um teste de
+escuta formal.
+
+% ---------------------------------------------------------------------
+\section{Conclusão e trabalhos futuros}\label{sec:conclusion}
+
+Mostramos que um Transformer pequeno, com uma representação que separa a
+grade do microtiming, gera bateria muito mais próxima da humana do que uma
+cadeia de Markov nos mesmos tokens: preenche os tempos, repete o padrão com
+variação, mantém a condução e preserva o swing e a dinâmica de cada estilo.
+As principais falhas estão no jazz, que perde a condução, e na separação
+entre estilos.
+
+Cada falha sugere um próximo passo. Para o jazz, gerar a partir de um ou
+dois compassos humanos, como no protocolo do Music Transformer
+\cite{huang2019music}, deve estabelecer a condução que o modelo sozinho
+sub-representa; rótulos que separem condução de solo e mais dados de jazz
+também ajudariam. Para o estilo, um classificador treinado nos dados
+humanos seria uma métrica mais direta, e um condicionamento mais forte
+poderia ser testado com ela. Para a estrutura, a atenção relativa
+\cite{huang2019music}, uma posição dentro da frase e o treino com trocas de
+estilo atacariam a deriva e as transições. Na avaliação, um teste de escuta
+com bateristas, intervalos por bootstrap nos estilos pequenos e a geração
+de viradas completariam o estudo. As amostras MIDI e os áudios de cada
+sistema estão no repositório, na pasta \texttt{samples/}.
+
+\bibliography{refs}
+
+\end{document}
